@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SMPTE Timecode Offset Calculator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            studio: {
+              bg: '#0c0d10',
+              panel: '#14161b',
+              well: '#090a0d',
+              border: '#252832',
+              hover: '#1d2028',
+              accent: '#10b981', // Emerald LED
+              amber: '#f59e0b',
+              danger: '#ef4444'
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Tabular numerals for rock-solid alignment during timecode updates */
+    .tabular-tc {
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.03em;
+    }
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0c0d10;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #252832;
+      border-radius: 3px;
+    }
+    /* Remove number input spinners */
+    input[type=number]::-webkit-inner-spin-button, 
+    input[type=number]::-webkit-outer-spin-button { 
+      -webkit-appearance: none; 
+      margin: 0; 
+    }
+    input[type=number] {
+      -moz-appearance: textfield;
+    }
+  </style>
+</head>
+<body class="bg-studio-bg text-zinc-200 min-h-screen flex flex-col items-center justify-center p-4 sm:p-6 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+
+  <!-- Main Studio Rack Unit Container -->
+  <main class="w-full max-w-xl bg-studio-panel border border-studio-border rounded-2xl shadow-2xl overflow-hidden">
+    
+    <!-- Top Header Bar -->
+    <header class="px-5 py-4 border-b border-studio-border flex flex-wrap items-center justify-between gap-3 bg-zinc-900/50">
+      <div class="flex items-center gap-2.5">
+        <span id="status-led" class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)] transition-colors"></span>
+        <h1 class="text-sm font-semibold tracking-wider uppercase text-zinc-200">SMPTE Offset</h1>
+        <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700/60">TC / SUBFRAMES</span>
+      </div>
+
+      <!-- Frame Rate Selector -->
+      <div class="flex items-center gap-2">
+        <label for="fps-select" class="text-xs font-medium text-zinc-400 uppercase tracking-wider">Rate</label>
+        <select id="fps-select" class="bg-studio-well border border-studio-border hover:border-zinc-600 focus:border-emerald-500 focus:outline-none rounded-lg px-2.5 py-1.5 text-xs font-mono font-medium text-zinc-100 cursor-pointer transition">
+          <option value="23.976">23.976 fps</option>
+          <option value="24">24 fps</option>
+          <option value="25" selected>25 fps (PAL / UK)</option>
+          <option value="29.97_NDF">29.97 NDF</option>
+          <option value="29.97_DF">29.97 DF</option>
+          <option value="30">30 fps</option>
+          <option value="50">50 fps</option>
+          <option value="59.94_NDF">59.94 NDF</option>
+          <option value="60">60 fps</option>
+        </select>
+      </div>
+    </header>
+
+    <!-- Body Content -->
+    <div class="p-5 sm:p-6 space-y-5">
+
+      <!-- 1. Source Timecode Input Section -->
+      <section class="space-y-2">
+        <div class="flex items-center justify-between">
+          <label for="tc-input" class="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Source Timecode <span class="text-zinc-500 font-normal normal-case">(Logic / Pro Tools)</span>
+          </label>
+          <button id="clear-btn" type="button" class="text-xs text-zinc-500 hover:text-zinc-300 transition px-1.5 py-0.5 rounded">
+            Reset 08:00:00:00.00
+          </button>
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-2.5">
+          <div class="relative flex-1">
+            <input 
+              id="tc-input" 
+              type="text" 
+              value="08:00:00:00.00"
+              placeholder="08:00:00:00.00"
+              spellcheck="false"
+              autocomplete="off"
+              class="w-full bg-studio-well border border-studio-border focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/40 focus:outline-none rounded-xl px-4 py-3 font-mono text-xl sm:text-2xl font-semibold text-zinc-100 tabular-tc tracking-wider transition"
+            />
+            <span id="format-badge" class="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-zinc-800/90 text-zinc-400 border border-zinc-700/50 pointer-events-none">
+              80 SUB
+            </span>
+          </div>
+
+          <button 
+            id="paste-btn" 
+            type="button" 
+            class="flex items-center justify-center gap-2 px-4 py-3 bg-zinc-800 hover:bg-zinc-700 active:scale-[0.99] border border-zinc-700 text-zinc-100 font-medium text-sm rounded-xl transition cursor-pointer shrink-0"
+            title="Paste timecode from clipboard and calculate"
+          >
+            <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+            </svg>
+            <span>Paste</span>
+          </button>
+        </div>
+
+        <!-- Inline Status / Validation Toast -->
+        <div id="status-bar" class="min-h-[20px] flex items-center justify-between text-xs">
+          <span id="status-msg" class="text-zinc-400">Ready — paste or type any SMPTE string.</span>
+          <span id="wrap-indicator" class="hidden text-amber-400 font-mono text-[11px] bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded">
+            24H WRAP
+          </span>
+        </div>
+      </section>
+
+      <!-- 2. Offset Controls Section -->
+      <section class="bg-zinc-900/60 border border-studio-border rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Offset Amount</span>
+          
+          <!-- Quick Presets -->
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-preset="-10" class="preset-btn px-2 py-1 text-xs font-mono rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/25 transition">-10s</button>
+            <button type="button" data-preset="-5" class="preset-btn px-2 py-1 text-xs font-mono rounded-md bg-zinc-800 text-zinc-400 border border-zinc-700 hover:text-zinc-200 transition">-5s</button>
+            <button type="button" data-preset="-2" class="preset-btn px-2 py-1 text-xs font-mono rounded-md bg-zinc-800 text-zinc-400 border border-zinc-700 hover:text-zinc-200 transition">-2s</button>
+            <button type="button" data-preset="+10" class="preset-btn px-2 py-1 text-xs font-mono rounded-md bg-zinc-800 text-zinc-400 border border-zinc-700 hover:text-zinc-200 transition">+10s</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-12 gap-2 items-center">
+          <!-- Polarity Toggle (+/-) -->
+          <div class="col-span-3 sm:col-span-2">
+            <button 
+              id="sign-toggle" 
+              type="button" 
+              data-sign="-1"
+              class="w-full h-11 rounded-lg font-mono text-lg font-bold flex items-center justify-center border transition cursor-pointer bg-rose-500/15 border-rose-500/40 text-rose-400 hover:bg-rose-500/25"
+              title="Toggle Subtract (-) or Add (+)"
+            >
+              −
+            </button>
+          </div>
+
+          <!-- HH : MM : SS : FF Offset Fields -->
+          <div class="col-span-9 sm:col-span-10 grid grid-cols-4 gap-2">
+            <div class="flex flex-col">
+              <input id="off-hh" type="number" min="0" max="23" value="0" class="offset-field w-full h-11 bg-studio-well border border-studio-border focus:border-emerald-500 focus:outline-none rounded-lg text-center font-mono text-base font-semibold text-zinc-100 tabular-tc" />
+              <span class="text-[10px] font-mono text-zinc-500 text-center mt-1">HRS</span>
+            </div>
+            <div class="flex flex-col">
+              <input id="off-mm" type="number" min="0" max="59" value="0" class="offset-field w-full h-11 bg-studio-well border border-studio-border focus:border-emerald-500 focus:outline-none rounded-lg text-center font-mono text-base font-semibold text-zinc-100 tabular-tc" />
+              <span class="text-[10px] font-mono text-zinc-500 text-center mt-1">MIN</span>
+            </div>
+            <div class="flex flex-col">
+              <input id="off-ss" type="number" min="0" max="59" value="10" class="offset-field w-full h-11 bg-studio-well border border-studio-border focus:border-emerald-500 focus:outline-none rounded-lg text-center font-mono text-base font-semibold text-emerald-400 tabular-tc" />
+              <span class="text-[10px] font-mono text-zinc-500 text-center mt-1">SEC</span>
+            </div>
+            <div class="flex flex-col">
+              <input id="off-ff" type="number" min="0" max="59" value="0" class="offset-field w-full h-11 bg-studio-well border border-studio-border focus:border-emerald-500 focus:outline-none rounded-lg text-center font-mono text-base font-semibold text-zinc-100 tabular-tc" />
+              <span class="text-[10px] font-mono text-zinc-500 text-center mt-1">FRM</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Output Readout & Copy Action -->
+      <section class="bg-studio-well border border-studio-border rounded-xl p-4 sm:p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Resulting Timecode</span>
+          
+          <!-- Output Options -->
+          <div class="flex items-center gap-4">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input id="subframe-toggle" type="checkbox" checked class="w-3.5 h-3.5 rounded bg-zinc-800 border-zinc-600 text-emerald-500 focus:ring-0 focus:ring-offset-0 cursor-pointer" />
+              <span class="text-xs text-zinc-400">Keep Subframes</span>
+            </label>
+
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none" title="Automatically copy result when pasting via the Paste button">
+              <input id="autocopy-toggle" type="checkbox" checked class="w-3.5 h-3.5 rounded bg-zinc-800 border-zinc-600 text-emerald-500 focus:ring-0 focus:ring-offset-0 cursor-pointer" />
+              <span class="text-xs text-zinc-400">Auto-Copy on Paste</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Large High-Contrast Timecode Display -->
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-zinc-950/80 border border-zinc-800/90 rounded-xl px-4 py-3.5">
+          <div id="result-display" class="font-mono text-2xl sm:text-3xl font-bold text-emerald-400 tabular-tc tracking-wider select-all break-all">
+            07:59:50:00.00
+          </div>
+
+          <button 
+            id="copy-btn" 
+            type="button" 
+            class="flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-zinc-950 font-semibold text-sm rounded-lg shadow-lg shadow-emerald-950/50 transition cursor-pointer shrink-0"
+          >
+            <svg id="copy-icon" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+            <span id="copy-btn-text">Copy Result</span>
+          </button>
+        </div>
+
+        <!-- Frame Math Metadata Footer -->
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-zinc-500 pt-0.5">
+          <span id="frame-count-info">Total: 719,750 frames</span>
+          <span id="delta-info">Delta: -250 frames (-10.00s)</span>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <script>
+    /**
+     * SMPTE Timecode Offset Calculator Engine
+     * Supports 23.976, 24, 25, 29.97 NDF, 29.97 DF, 30, 50, 59.94 NDF, 60
+     * Handles Logic Pro's 80-subframe format (HH:MM:SS:FF.SS) & Pro Tools HH:MM:SS:FF
+     */
+
+    // DOM Elements
+    const tcInput = document.getElementById('tc-input');
+    const fpsSelect = document.getElementById('fps-select');
+    const pasteBtn = document.getElementById('paste-btn');
+    const clearBtn = document.getElementById('clear-btn');
+    const signToggle = document.getElementById('sign-toggle');
+    const offHH = document.getElementById('off-hh');
+    const offMM = document.getElementById('off-mm');
+    const offSS = document.getElementById('off-ss');
+    const offFF = document.getElementById('off-ff');
+    const subframeToggle = document.getElementById('subframe-toggle');
+    const autocopyToggle = document.getElementById('autocopy-toggle');
+    const resultDisplay = document.getElementById('result-display');
+    const copyBtn = document.getElementById('copy-btn');
+    const copyBtnText = document.getElementById('copy-btn-text');
+    const statusMsg = document.getElementById('status-msg');
+    const statusLed = document.getElementById('status-led');
+    const wrapIndicator = document.getElementById('wrap-indicator');
+    const formatBadge = document.getElementById('format-badge');
+    const frameCountInfo = document.getElementById('frame-count-info');
+    const deltaInfo = document.getElementById('delta-info');
+    const presetBtns = document.querySelectorAll('.preset-btn');
+
+    // Frame rate configuration definitions
+    const FPS_CONFIG = {
+      '23.976':    { nominal: 24, dropFrame: false, exact: 24000 / 1001 },
+      '24':        { nominal: 24, dropFrame: false, exact: 24 },
+      '25':        { nominal: 25, dropFrame: false, exact: 25 },
+      '29.97_NDF': { nominal: 30, dropFrame: false, exact: 30000 / 1001 },
+      '29.97_DF':  { nominal: 30, dropFrame: true,  exact: 30000 / 1001 },
+      '30':        { nominal: 30, dropFrame: false, exact: 30 },
+      '50':        { nominal: 50, dropFrame: false, exact: 50 },
+      '59.94_NDF': { nominal: 60, dropFrame: false, exact: 60000 / 1001 },
+      '60':        { nominal: 60, dropFrame: false, exact: 60 }
+    };
+
+    let lastValidResult = '07:59:50:00.00';
+
+    /**
+     * Parses a SMPTE timecode string in formats like:
+     * - 08:00:00:00.00 (Logic Pro with subframes)
+     * - 08:00:00;00    (Drop-frame semicolon)
+     * - 08:00:00:00    (Standard 4-field SMPTE)
+     */
+    function parseTimecode(rawStr) {
+      if (!rawStr) return null;
+      const cleaned = rawStr.trim();
+      // Match HH:MM:SS[:;]FF(.SS)
+      const regex = /^(\d{1,2})[:;](\d{1,2})[:;](\d{1,2})[:;](\d{1,2})(?:[.,](\d{1,2}))?$/;
+      const match = cleaned.match(regex);
+      if (!match) return null;
+
+      const hh = parseInt(match[1], 10);
+      const mm = parseInt(match[2], 10);
+      const ss = parseInt(match[3], 10);
+      const ff = parseInt(match[4], 10);
+      const hasSubframes = match[5] !== undefined;
+      const subframes = hasSubframes ? parseInt(match[5].padEnd(2, '0'), 10) : 0;
+      const usesSemicolon = cleaned.includes(';');
+
+      return { hh, mm, ss, ff, subframes, hasSubframes, usesSemicolon };
+    }
+
+    /**
+     * Converts HH:MM:SS:FF to total frame count from 00:00:00:00
+     * Implements standard SMPTE 29.97 Drop-Frame math (drops 2 frames every minute except every 10th minute).
+     */
+    function smpteToFrames(hh, mm, ss, ff, config) {
+      const fps = config.nominal;
+      if (!config.dropFrame) {
+        return (((hh * 3600) + (mm * 60) + ss) * fps) + ff;
+      } else {
+        // 29.97 Drop-Frame calculation
+        const dropFrames = 2;
+        const totalMinutes = (hh * 60) + mm;
+        const droppedSoFar = dropFrames * (totalMinutes - Math.floor(totalMinutes / 10));
+        return (((hh * 3600) + (mm * 60) + ss) * fps) + ff - droppedSoFar;
+      }
+    }
+
+    /**
+     * Converts total frame count back to { hh, mm, ss, ff } with clean 24-hour modulo wrap-around.
+     */
+    function framesToSmpte(totalFrames, config) {
+      const fps = config.nominal;
+      const framesPer24Hours = config.dropFrame
+        ? (24 * 3600 * 30) - (2 * (24 * 60 - Math.floor((24 * 60) / 10))) // 2,589,408 frames
+        : 24 * 3600 * fps;
+
+      // Wrap cleanly within 24-hour broadcast clock
+      const wrapped = totalFrames < 0 || totalFrames >= framesPer24Hours;
+      let f = ((totalFrames % framesPer24Hours) + framesPer24Hours) % framesPer24Hours;
+
+      if (!config.dropFrame) {
+        const ff = f % fps;
+        const totalSeconds = Math.floor(f / fps);
+        const ss = totalSeconds % 60;
+        const totalMinutes = Math.floor(totalSeconds / 60);
+        const mm = totalMinutes % 60;
+        const hh = Math.floor(totalMinutes / 60) % 24;
+        return { hh, mm, ss, ff, wrapped };
+      } else {
+        // Standard SMPTE 29.97 DF frame-to-timecode algorithm
+        const dropFrames = 2;
+        const framesPer10Min = (fps * 60 * 10) - (dropFrames * 9); // 17,982
+        const framesPerMin = (fps * 60) - dropFrames;              // 1,798
+
+        const d = Math.floor(f / framesPer10Min);
+        const m = f % framesPer10Min;
+
+        if (m >= dropFrames) {
+          f += dropFrames * (9 * d + Math.floor((m - dropFrames) / framesPerMin));
+        } else {
+          f += dropFrames * 9 * d;
+        }
+
+        const ff = f % fps;
+        const totalSeconds = Math.floor(f / fps);
+        const ss = totalSeconds % 60;
+        const totalMinutes = Math.floor(totalSeconds / 60);
+        const mm = totalMinutes % 60;
+        const hh = Math.floor(totalMinutes / 60) % 24;
+        return { hh, mm, ss, ff, wrapped };
+      }
+    }
+
+    /**
+     * Pads numbers to 2 digits
+     */
+    function pad2(num) {
+      return String(Math.max(0, Math.floor(num))).padStart(2, '0');
+    }
+
+    /**
+     * Sets status message and LED indicator state
+     */
+    function setStatus(msg, type = 'neutral') {
+      statusMsg.textContent = msg;
+      statusMsg.className = 'text-xs transition-colors ';
+      statusLed.className = 'w-2.5 h-2.5 rounded-full transition-colors ';
+
+      if (type === 'error') {
+        statusMsg.classList.add('text-rose-400');
+        statusLed.classList.add('bg-rose-500', 'shadow-[0_0_8px_rgba(244,63,94,0.7)]');
+      } else if (type === 'success') {
+        statusMsg.classList.add('text-emerald-400');
+        statusLed.classList.add('bg-emerald-400', 'shadow-[0_0_8px_rgba(52,211,153,0.7)]');
+      } else {
+        statusMsg.classList.add('text-zinc-400');
+        statusLed.classList.add('bg-emerald-400', 'shadow-[0_0_8px_rgba(52,211,153,0.7)]');
+      }
+    }
+
+    /**
+     * Main calculation & UI update routine
+     */
+    function calculate(triggerSource = 'input') {
+      const config = FPS_CONFIG[fpsSelect.value];
+      const parsed = parseTimecode(tcInput.value);
+
+      if (!parsed) {
+        resultDisplay.textContent = '--:--:--:--';
+        resultDisplay.classList.replace('text-emerald-400', 'text-rose-400');
+        wrapIndicator.classList.add('hidden');
+        setStatus('Invalid SMPTE format. Expected HH:MM:SS:FF or HH:MM:SS:FF.SS', 'error');
+        return null;
+      }
+
+      // Validate frame bounds against current frame rate
+      if (parsed.mm > 59 || parsed.ss > 59 || parsed.ff >= config.nominal) {
+        resultDisplay.textContent = '--:--:--:--';
+        resultDisplay.classList.replace('text-emerald-400', 'text-rose-400');
+        wrapIndicator.classList.add('hidden');
+        setStatus(`Frame value (${pad2(parsed.ff)}) exceeds ${config.nominal} fps ceiling (00–${pad2(config.nominal - 1)}).`, 'error');
+        return null;
+      }
+
+      // Update format badge
+      formatBadge.textContent = parsed.hasSubframes ? 'SUBFRAMES' : (config.dropFrame ? 'DROP-FRM' : 'NON-DROP');
+
+      // Calculate source frames
+      const sourceFrames = smpteToFrames(parsed.hh, parsed.mm, parsed.ss, parsed.ff, config);
+
+      // Calculate offset frames
+      const sign = parseInt(signToggle.dataset.sign, 10);
+      const oHH = Math.max(0, parseInt(offHH.value, 10) || 0);
+      const oMM = Math.max(0, parseInt(offMM.value, 10) || 0);
+      const oSS = Math.max(0, parseInt(offSS.value, 10) || 0);
+      const oFF = Math.max(0, parseInt(offFF.value, 10) || 0);
+
+      // Offset delta in nominal frames (for standard timecode offsets like -10s = -250f @ 25fps)
+      const offsetMagnitudeFrames = (((oHH * 3600) + (oMM * 60) + oSS) * config.nominal) + oFF;
+      const deltaFrames = sign * offsetMagnitudeFrames;
+
+      const targetTotalFrames = sourceFrames + deltaFrames;
+      const out = framesToSmpte(targetTotalFrames, config);
+
+      // Separator (: for NDF, ; for DF)
+      const frameSep = config.dropFrame ? ';' : ':';
+      let formatted = `${pad2(out.hh)}:${pad2(out.mm)}:${pad2(out.ss)}${frameSep}${pad2(out.ff)}`;
+
+      // Preserve subframes if present in input AND toggle is enabled
+      if (parsed.hasSubframes && subframeToggle.checked) {
+        formatted += `.${pad2(parsed.subframes)}`;
+      }
+
+      lastValidResult = formatted;
+      resultDisplay.textContent = formatted;
+      resultDisplay.classList.replace('text-rose-400', 'text-emerald-400');
+
+      // Show 24-hour wrap badge if boundary was crossed
+      if (out.wrapped) {
+        wrapIndicator.classList.remove('hidden');
+      } else {
+        wrapIndicator.classList.add('hidden');
+      }
+
+      // Update metadata readout
+      const realSecondsDelta = (deltaFrames / config.exact).toFixed(2);
+      const signChar = deltaFrames >= 0 ? '+' : '';
+      frameCountInfo.textContent = `Source: ${sourceFrames.toLocaleString()}f → Out: ${(sourceFrames + deltaFrames).toLocaleString()}f`;
+      deltaInfo.textContent = `Delta: ${signChar}${deltaFrames.toLocaleString()}f (${signChar}${realSecondsDelta}s)`;
+
+      if (triggerSource === 'input') {
+        setStatus(`Calculated at ${fpsSelect.options[fpsSelect.selectedIndex].text}`, 'neutral');
+      }
+
+      return formatted;
+    }
+
+    /**
+     * Copies text to clipboard with fallback for restricted iFrame environments
+     */
+    async function copyToClipboard(text, isAuto = false) {
+      if (!text || text.startsWith('--')) return;
+
+      let copied = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        }
+      } catch (err) {
+        // Fallback below
+      }
+
+      if (!copied) {
+        try {
+          const tempInput = document.createElement('textarea');
+          tempInput.value = text;
+          tempInput.style.position = 'fixed';
+          tempInput.style.opacity = '0';
+          document.body.appendChild(tempInput);
+          tempInput.select();
+          copied = document.execCommand('copy');
+          document.body.removeChild(tempInput);
+        } catch (err) {
+          copied = false;
+        }
+      }
+
+      if (copied) {
+        copyBtnText.textContent = 'Copied!';
+        copyBtn.classList.replace('bg-emerald-600', 'bg-emerald-400');
+        setStatus(
+          isAuto ? `Pasted & auto-copied ${text} to clipboard!` : `Copied ${text} to clipboard!`,
+          'success'
+        );
+        setTimeout(() => {
+          copyBtnText.textContent = 'Copy Result';
+          copyBtn.classList.replace('bg-emerald-400', 'bg-emerald-600');
+        }, 1600);
+      } else {
+        setStatus('Clipboard write blocked — select the result text to copy.', 'error');
+      }
+    }
+
+    /**
+     * Handles the Paste button click
+     */
+    async function handlePasteClick() {
+      try {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          const clipText = await navigator.clipboard.readText();
+          if (clipText && clipText.trim()) {
+            tcInput.value = clipText.trim();
+            const res = calculate('paste');
+            if (res && autocopyToggle.checked) {
+              await copyToClipboard(res, true);
+            } else if (res) {
+              setStatus(`Pasted "${clipText.trim()}" and calculated.`, 'success');
+            }
+            return;
+          }
+        }
+      } catch (err) {
+        // Clipboard read permission denied or unsupported in iframe
+      }
+
+      // Fallback: focus and select input so user can press Cmd+V / Ctrl+V immediately
+      tcInput.focus();
+      tcInput.select();
+      setStatus('Press Cmd+V (or Ctrl+V) to paste your timecode.', 'neutral');
+    }
+
+    // Event Listeners
+    tcInput.addEventListener('input', () => calculate('input'));
+    tcInput.addEventListener('paste', () => {
+      // Allow browser paste event to populate value first
+      setTimeout(() => {
+        const res = calculate('paste');
+        if (res && autocopyToggle.checked) {
+          copyToClipboard(res, true);
+        }
+      }, 10);
+    });
+
+    fpsSelect.addEventListener('change', () => {
+      // Update max frame attribute on offset frame input
+      const nominal = FPS_CONFIG[fpsSelect.value].nominal;
+      offFF.max = nominal - 1;
+      if (parseInt(offFF.value, 10) >= nominal) {
+        offFF.value = nominal - 1;
+      }
+      calculate('input');
+    });
+
+    // Polarity (+/-) Toggle
+    signToggle.addEventListener('click', () => {
+      const currentSign = parseInt(signToggle.dataset.sign, 10);
+      if (currentSign === -1) {
+        signToggle.dataset.sign = '1';
+        signToggle.textContent = '+';
+        signToggle.className = 'w-full h-11 rounded-lg font-mono text-lg font-bold flex items-center justify-center border transition cursor-pointer bg-emerald-500/15 border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/25';
+      } else {
+        signToggle.dataset.sign = '-1';
+        signToggle.textContent = '−';
+        signToggle.className = 'w-full h-11 rounded-lg font-mono text-lg font-bold flex items-center justify-center border transition cursor-pointer bg-rose-500/15 border-rose-500/40 text-rose-400 hover:bg-rose-500/25';
+      }
+      updatePresetHighlight();
+      calculate('input');
+    });
+
+    // Offset number inputs
+    document.querySelectorAll('.offset-field').forEach(field => {
+      field.addEventListener('input', () => {
+        updatePresetHighlight();
+        calculate('input');
+      });
+      // Select all digits on focus for fast typing
+      field.addEventListener('focus', (e) => e.target.select());
+    });
+
+    // Quick preset buttons (-10s, -5s, -2s, +10s)
+    presetBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const val = parseInt(btn.dataset.preset, 10);
+        const isNeg = val < 0;
+        const absSec = Math.abs(val);
+
+        // Set polarity
+        signToggle.dataset.sign = isNeg ? '-1' : '1';
+        signToggle.textContent = isNeg ? '−' : '+';
+        if (isNeg) {
+          signToggle.className = 'w-full h-11 rounded-lg font-mono text-lg font-bold flex items-center justify-center border transition cursor-pointer bg-rose-500/15 border-rose-500/40 text-rose-400 hover:bg-rose-500/25';
+        } else {
+          signToggle.className = 'w-full h-11 rounded-lg font-mono text-lg font-bold flex items-center justify-center border transition cursor-pointer bg-emerald-500/15 border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/25';
+        }
+
+        offHH.value = 0;
+        offMM.value = 0;
+        offSS.value = absSec;
+        offFF.value = 0;
+
+        updatePresetHighlight();
+        calculate('input');
+      });
+    });
+
+    function updatePresetHighlight() {
+      const sign = parseInt(signToggle.dataset.sign, 10);
+      const h = parseInt(offHH.value, 10) || 0;
+      const m = parseInt(offMM.value, 10) || 0;
+      const s = parseInt(offSS.value, 10) || 0;
+      const f = parseInt(offFF.value, 10) || 0;
+
+      presetBtns.forEach(btn => {
+        const pVal = parseInt(btn.dataset.preset, 10);
+        const matches = (h === 0 && m === 0 && f === 0 && (sign * s) === pVal);
+        if (matches) {
+          btn.className = 'preset-btn px-2 py-1 text-xs font-mono rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/25 transition';
+        } else {
+          btn.className = 'preset-btn px-2 py-1 text-xs font-mono rounded-md bg-zinc-800 text-zinc-400 border border-zinc-700 hover:text-zinc-200 transition';
+        }
+      });
+    }
+
+    subframeToggle.addEventListener('change', () => calculate('input'));
+    pasteBtn.addEventListener('click', handlePasteClick);
+    copyBtn.addEventListener('click', () => copyToClipboard(lastValidResult, false));
+
+    clearBtn.addEventListener('click', () => {
+      tcInput.value = '08:00:00:00.00';
+      calculate('input');
+      tcInput.focus();
+      tcInput.select();
+    });
+
+    // Initial run on load
+    window.addEventListener('DOMContentLoaded', () => {
+      calculate('input');
+    });
+  </script>
+</body>
+</html>
